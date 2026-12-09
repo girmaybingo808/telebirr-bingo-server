@@ -43,7 +43,8 @@ function verifyTelegramAuth(initData) {
 async function sendTelegram(chatId, text) {
   if (!BOT_TOKEN || BOT_TOKEN.includes("YOUR_")) return;
   try {
-    await axios.post(`https://telegram.org{BOT_TOKEN}/sendMessage`, { chat_id: chatId, text, parse_mode: "HTML" });
+    const tgUrl = "https://" + "api.telegram.org/bot" + BOT_TOKEN + "/sendMessage";
+    await axios.post(tgUrl, { chat_id: chatId, text, parse_mode: "HTML" });
   } catch (e) {}
 }
 
@@ -92,40 +93,43 @@ setInterval(() => {
   if (game.state === 0) {
     game.timeLeft--;
     if (game.timeLeft <= 0) { game.state = 1; game.timeLeft = 0; }
-  } else if (game.state === 1) {
-    const hasPlayers = game.picks.length > 0;
-    const maxCall = hasPlayers ? 75 : 18;
-    if (game.called.length >= maxCall) { game.state = 2; game.timeLeft = 8; return; }
-    const nextNum = game.sequence[game.called.length];
-    game.called.push(nextNum);
-    if (hasPlayers) {
-      const calledSet = new Set(game.called);
-      const winners = [];
-      for (const p of game.picks) {
-        const winType = checkCardWin(p.cardId, calledSet);
-        if (winType) winners.push({ ...p, winType });
-      }
-      if (winners.length > 0) {
-        game.state = 2; game.timeLeft = 8;
-        const totalPool = game.picks.length * 10;
-        const totalPrize = Math.round(totalPool * 0.8);
-        houseCommission += (totalPool - totalPrize);
-        game.prize80 = totalPrize;
-        const eachPrize = Math.floor(totalPrize / winners.length);
-        const labels = [];
-        for (const w of winners) {
-          const u = getUser(w.userId, w.name);
-          u.balance += eachPrize;
-          labels.push(`👤 ${w.name} (#${w.cardId} - ${w.winType})`);
-        }
-        game.winnersText = labels.join(" & ");
-      }
-    }
   } else if (game.state === 2) {
     game.timeLeft--;
     if (game.timeLeft <= 0) startNewRound();
   }
-}, 2000);
+}, 1000);
+
+setInterval(() => {
+  if (game.state !== 1) return;
+  const hasPlayers = game.picks.length > 0;
+  const maxCall = hasPlayers ? 75 : 18;
+  if (game.called.length >= maxCall) { game.state = 2; game.timeLeft = 8; return; }
+  const nextNum = game.sequence[game.called.length];
+  game.called.push(nextNum);
+  if (hasPlayers) {
+    const calledSet = new Set(game.called);
+    const winners = [];
+    for (const p of game.picks) {
+      const winType = checkCardWin(p.cardId, calledSet);
+      if (winType) winners.push({ ...p, winType });
+    }
+    if (winners.length > 0) {
+      game.state = 2; game.timeLeft = 8;
+      const totalPool = game.picks.length * 10;
+      const totalPrize = Math.round(totalPool * 0.8);
+      houseCommission += (totalPool - totalPrize);
+      game.prize80 = totalPrize;
+      const eachPrize = Math.floor(totalPrize / winners.length);
+      const labels = [];
+      for (const w of winners) {
+        const u = getUser(w.userId, w.name);
+        u.balance += eachPrize;
+        labels.push(`👤 ${w.name} (#${w.cardId} - ${w.winType})`);
+      }
+      game.winnersText = labels.join(" & ");
+    }
+  }
+}, 1800);
 
 app.post('/api/auth', (req, res) => {
   if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
@@ -141,7 +145,7 @@ app.get('/api/game-state', (req, res) => {
   const maxCall = game.picks.length > 0 ? 75 : 18;
   const currentPrize80 = Math.round(game.picks.length * 10 * 0.8);
   res.json({
-    roundId: game.roundId, state: game.state, timeLeft: game.timeLeft * 2,
+    roundId: game.roundId, state: game.state, timeLeft: game.timeLeft,
     called: game.called, maxCall, takenCards, myCards, balance: user.balance,
     prize80: game.state === 2 ? game.prize80 : currentPrize80, winnersText: game.winnersText
   });
@@ -205,7 +209,9 @@ app.get('/admin', (req, res) => {
   if (req.query.pass !== ADMIN_PASS) return res.status(403).send("<h2>❌ Access Denied</h2>");
   const userList = Object.values(users);
   const totalUserBal = userList.reduce((sum, u) => sum + u.balance, 0);
-  res.send(`<!DOCTYPE html><html lang="am"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Admin</title><style>body{font-family:sans-serif;background:#f1f5f9;padding:15px}.card{background:#fff;padding:15px;border-radius:10px;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#1e293b;color:#fff}</style></head><body><h2>📊 ሀበሻ ቢንጎ Admin</h2><div class="card"><p>💰 <strong>የቤቱ ትርፍ (20%):</strong> ${houseCommission} ብር</p><p>👥 <strong>ተጫዋቾች:</strong> ${userList.length} (ጠቅላላ ሂሳብ: ${totalUserBal} ብር)</p><p>🎱 <strong>ዙር:</strong> #${game.roundId}</p></div><div class="card"><h3>💸 Withdrawals</h3><table><tr><th>ተጫዋች</th><th>ስልክ</th><th>መጠን</th></tr>${withdrawals.map(w => `<tr><td>${w.name}</td><td>${w.phone}</td><td>${w.amount} ብር</td></tr>`).join('')}</table></div><div class="card"><h3>👥 Users</h3><table><tr><th>ID</th><th>ስም</th><th>ሂሳብ</th></tr>${userList.map(u => `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.balance} ብር</td></tr>`).join('')}</table></div></body></html>`);
+  const wRows = withdrawals.map(w => `<tr><td>${w.name}</td><td>${w.phone}</td><td>${w.amount} ብር</td></tr>`).join('');
+  const uRows = userList.map(u => `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.balance} ብር</td></tr>`).join('');
+  res.send(`<!DOCTYPE html><html lang="am"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Admin</title><style>body{font-family:sans-serif;background:#f1f5f9;padding:15px}.card{background:#fff;padding:15px;border-radius:10px;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#1e293b;color:#fff}</style></head><body><h2>📊 ሀበሻ ቢንጎ Admin</h2><div class="card"><p>💰 <strong>የቤቱ ትርፍ (20%):</strong> ${houseCommission} ብር</p><p>👥 <strong>ተጫዋቾች:</strong> ${userList.length} (ጠቅላላ ሂሳብ: ${totalUserBal} ብር)</p><p>🎱 <strong>ዙር:</strong> #${game.roundId}</p></div><div class="card"><h3>💸 Withdrawals</h3><table><tr><th>ተጫዋች</th><th>ስልክ</th><th>መጠን</th></tr>${wRows}</table></div><div class="card"><h3>👥 Users</h3><table><tr><th>ID</th><th>ስም</th><th>ሂሳብ</th></tr>${uRows}</table></div></body></html>`);
 });
 
 app.get('/', (req, res) => res.send('Habesha Bingo 24/7 Server is Live!'));
