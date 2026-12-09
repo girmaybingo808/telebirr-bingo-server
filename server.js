@@ -129,7 +129,7 @@ setInterval(() => {
       game.winnersText = labels.join(" & ");
     }
   }
-}, 1800);
+}, 2400);
 
 app.post('/api/auth', (req, res) => {
   if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
