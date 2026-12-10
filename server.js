@@ -50,23 +50,30 @@ async function sendTelegram(chatId, text) {
 
 function getGrid(id) {
   let s = id * 9301 + 49297;
-  const rn = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
-  const grid = [];
+  function rn() { s = (s * 9301 + 49297) % 233280; return s / 233280; }
+  let out = "";
   for (let c = 0; c < 5; c++) {
-    const arr = [];
-    for (let n = c * 15 + 1; n <= c * 15 + 15; n++) arr.push(n);
+    let a = c * 15 + 1, p = "";
+    for (let n = a; n < a + 15; n++) p += (p ? "," : "") + n;
+    let arr = p.split(",");
     for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(rn() * (i + 1));
-      [arr[i], arr[j]] = [arr[j], arr[i]];
+      let j = Math.floor(rn() * (i + 1)), x = arr.splice(j, 1).join("");
+      arr.push(x);
     }
-    grid.push(arr.slice(0, 5));
+    out += (out ? ";" : "") + arr.slice(0, 5).join(",");
   }
-  return grid;
+  return out;
+}
+
+function cellVal(gStr, r, c) {
+  if (r === 2 && c === 2) return 0;
+  const cols = gStr.split(";"), col = cols.slice(c, c + 1).join("").split(",");
+  return parseInt(col.slice(r, r + 1).join(""), 10);
 }
 
 function checkCardWin(cardId, calledSet) {
   const g = getGrid(cardId);
-  const h = (r, c) => (r === 2 && c === 2) || calledSet.has(g[c][r]);
+  const h = (r, c) => { const v = cellVal(g, r, c); return v === 0 || calledSet.has(v); };
   for (let i = 0; i < 5; i++) {
     if (h(i,0) && h(i,1) && h(i,2) && h(i,3) && h(i,4)) return "አግድም";
     if (h(0,i) && h(1,i) && h(2,i) && h(3,i) && h(4,i)) return "ቁልቁል";
