@@ -12,16 +12,51 @@ const BOT_TOKEN = process.env.BOT_TOKEN || "YOUR_TELEGRAM_BOT_TOKEN";
 const ADMIN_CHAT_ID = process.env.ADMIN_CHAT_ID || "YOUR_TELEGRAM_USER_ID";
 const ADMIN_PASS = process.env.ADMIN_PASS || "admin808";
 const SMS_SECRET = process.env.SMS_SECRET || "HB808SECRET";
+const JSONBIN_ID = process.env.JSONBIN_ID || "";
+const JSONBIN_KEY = process.env.JSONBIN_KEY || "";
 
-const users = {};
-const validReceipts = {};
-const withdrawals = [];
+let users = {};
+let validReceipts = {};
+let withdrawals = [];
 let houseCommission = 0;
+
+const JSONBIN_BASE = "https://" + "api.jsonbin.io/v3/b/";
+
+async function loadDB() {
+  if (!JSONBIN_ID || !JSONBIN_KEY) return;
+  try {
+    const res = await axios.get(JSONBIN_BASE + JSONBIN_ID + "/latest", {
+      headers: { 'X-Master-Key': JSONBIN_KEY }
+    });
+    const d = res.data && res.data.record ? res.data.record : {};
+    if (d.users) users = d.users;
+    if (d.validReceipts) validReceipts = d.validReceipts;
+    if (d.withdrawals) withdrawals = d.withdrawals;
+    if (typeof d.houseCommission === 'number') houseCommission = d.houseCommission;
+    console.log("Database loaded from JSONBin successfully!");
+  } catch (e) { console.log("Load DB error:", e.message); }
+}
+
+let saveTimeout = null;
+function saveDB() {
+  if (!JSONBIN_ID || !JSONBIN_KEY) return;
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(async () => {
+    try {
+      await axios.put(JSONBIN_BASE + JSONBIN_ID, {
+        users, validReceipts, withdrawals, houseCommission
+      }, {
+        headers: { 'Content-Type': 'application/json', 'X-Master-Key': JSONBIN_KEY }
+      });
+    } catch (e) { console.log("Save DB error:", e.message); }
+  }, 1000);
+}
+loadDB();
 
 function getUser(userId, name = "ተጫዋች") {
   const id = String(userId);
-  if (!users[id]) users[id] = { id, name, balance: 0 };
-  if (name && name !== "ተጫዋች") users[id].name = name;
+  if (!users[id]) { users[id] = { id, name, balance: 0 }; saveDB(); }
+  if (name && name !== "ተጫዋች" && users[id].name !== name) { users[id].name = name; saveDB(); }
   return users[id];
 }
 
@@ -134,6 +169,7 @@ setInterval(() => {
         labels.push(`👤 ${w.name} (#${w.cardId} - ${w.winType})`);
       }
       game.winnersText = labels.join(" & ");
+      saveDB();
     }
   }
 }, 2400);
@@ -170,6 +206,7 @@ app.post('/api/pick-card', (req, res) => {
   if (user.balance < 10) return res.status(400).json({ error: "በቂ ሂሳብ የለዎትም (10 ብር)" });
   user.balance -= 10;
   game.picks.push({ cardId: id, userId: uId, name: user.name });
+  saveDB();
   res.json({ balance: user.balance, myCards: game.picks.filter(p => p.userId === uId).map(p => p.cardId), takenCards: game.picks.map(p => p.cardId) });
 });
 app.post('/api/sms-webhook', (req, res) => {
@@ -181,7 +218,7 @@ app.post('/api/sms-webhook', (req, res) => {
   if (amountMatch && txMatch) {
     const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
     const txId = txMatch[1].toUpperCase();
-    if (!validReceipts[txId]) validReceipts[txId] = { amount, used: false, time: Date.now() };
+    if (!validReceipts[txId]) { validReceipts[txId] = { amount, used: false, time: Date.now() }; saveDB(); }
   }
   res.json({ status: "received" });
 });
@@ -197,6 +234,7 @@ app.post('/api/verify-telebirr', async (req, res) => {
   receipt.used = true;
   const user = getUser(userId);
   user.balance += reqAmt;
+  saveDB();
   await sendTelegram(userId, `✅ <b>${reqAmt} ብር</b> በ Telebirr (<code>${cleanId}</code>) ገብቷል! አዲስ ሂሳብ: <b>${user.balance} ብር</b>`);
   res.json({ success: true, balance: user.balance });
 });
@@ -208,6 +246,7 @@ app.post('/api/withdraw', async (req, res) => {
   if (reqAmt < 50 || user.balance < reqAmt) return res.status(400).json({ error: "በቂ ሂሳብ የለዎትም (ዝቅተኛው 50 ብር)።" });
   user.balance -= reqAmt;
   withdrawals.unshift({ id: Date.now(), userId, name: user.name, phone, amount: reqAmt, status: "Pending" });
+  saveDB();
   await sendTelegram(ADMIN_CHAT_ID, `💸 <b>አዲስ የወጪ ጥያቄ</b>\n👤 ${user.name}\n📱 ${phone}\n💰 ${reqAmt} ብር`);
   res.json({ success: true, balance: user.balance });
 });
