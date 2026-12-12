@@ -19,11 +19,12 @@ let users = {};
 let validReceipts = {};
 let withdrawals = [];
 let houseCommission = 0;
+let isDbLoaded = false;
 
 const JSONBIN_BASE = "https://" + "api.jsonbin.io/v3/b/";
 
 async function loadDB() {
-  if (!JSONBIN_ID || !JSONBIN_KEY) return;
+  if (!JSONBIN_ID || !JSONBIN_KEY) { isDbLoaded = true; return; }
   try {
     const res = await axios.get(JSONBIN_BASE + JSONBIN_ID + "/latest", {
       headers: { 'X-Master-Key': JSONBIN_KEY }
@@ -33,13 +34,17 @@ async function loadDB() {
     if (d.validReceipts) validReceipts = d.validReceipts;
     if (d.withdrawals) withdrawals = d.withdrawals;
     if (typeof d.houseCommission === 'number') houseCommission = d.houseCommission;
+    isDbLoaded = true;
     console.log("Database loaded from JSONBin successfully!");
-  } catch (e) { console.log("Load DB error:", e.message); }
+  } catch (e) {
+    console.log("Load DB error, retrying in 3s:", e.message);
+    setTimeout(loadDB, 3000);
+  }
 }
 
 let saveTimeout = null;
 function saveDB() {
-  if (!JSONBIN_ID || !JSONBIN_KEY) return;
+  if (!JSONBIN_ID || !JSONBIN_KEY || !isDbLoaded) return;
   if (saveTimeout) clearTimeout(saveTimeout);
   saveTimeout = setTimeout(async () => {
     try {
