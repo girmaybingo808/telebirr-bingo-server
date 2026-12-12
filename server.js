@@ -218,6 +218,9 @@ app.post('/api/sms-webhook', (req, res) => {
   const { message, secret } = req.body;
   if (secret && secret !== SMS_SECRET) return res.status(403).json({ error: "Invalid secret" });
   const text = String(message || "");
+  if (!/received/i.test(text) || /transferred/i.test(text)) {
+    return res.json({ status: "ignored_outgoing_or_other" });
+  }
   const amountMatch = text.match(/(?:ETB|Birr)\s*([0-9,]+(?:\.[0-9]+)?)/i);
   const txMatch = text.match(/(?:transaction\s*(?:number|id|no\.?)\s*(?:is|:)?\s*)([A-Z0-9]{8,15})/i) || text.match(/\b([A-Z0-9]{9,12})\b/);
   if (amountMatch && txMatch) {
