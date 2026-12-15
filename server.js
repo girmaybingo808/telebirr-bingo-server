@@ -21,7 +21,7 @@ let withdrawals = [];
 let houseCommission = 0;
 let isDbLoaded = false;
 
-const JSONBIN_BASE = "https://" + "api.jsonbin.io/v3/b/";
+const JSONBIN_BASE = "https://" + "api.jsonbin.io" + "/v3/b/";
 
 async function loadDB() {
   if (!JSONBIN_ID || !JSONBIN_KEY) { isDbLoaded = true; return; }
@@ -83,7 +83,7 @@ function verifyTelegramAuth(initData) {
 async function sendTelegram(chatId, text) {
   if (!BOT_TOKEN || BOT_TOKEN.includes("YOUR_")) return;
   try {
-    const tgUrl = "https://" + "api.telegram.org/bot" + BOT_TOKEN + "/sendMessage";
+    const tgUrl = "https://" + "api.telegram.org" + "/bot" + BOT_TOKEN + "/sendMessage";
     await axios.post(tgUrl, { chat_id: chatId, text, parse_mode: "HTML" });
   } catch (e) {}
 }
@@ -177,7 +177,7 @@ setInterval(() => {
       saveDB();
     }
   }
-}, 2400);
+}, 2800);
 
 app.post('/api/auth', (req, res) => {
   if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
@@ -259,13 +259,58 @@ app.post('/api/withdraw', async (req, res) => {
   res.json({ success: true, balance: user.balance });
 });
 
+app.post('/api/telegram-webhook', async (req, res) => {
+  try {
+    const msg = req.body && req.body.message;
+    if (msg && msg.chat && msg.text) {
+      const chatId = msg.chat.id;
+      const firstName = msg.from && msg.from.first_name ? msg.from.first_name : "ተጫዋች";
+      getUser(chatId, firstName);
+      const tgUrl = "https://" + "api.telegram.org" + "/bot" + BOT_TOKEN + "/sendMessage";
+      await axios.post(tgUrl, {
+        chat_id: chatId,
+        text: `🎱 <b>እንኳን ወደ ሀበሻ ቢንጎ 24/7 በደህና መጡ ${firstName}!</b>\n\n💰 በ 10 ብር ይጫወቱ — 80% ሽልማት ወዲያውኑ ያሸንፉ!\n👇 ጨዋታውን ለመጀመር ከታች ያለውን <b>Play</b> ይጫኑ፦`,
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [[{ text: "🎮 Play Habesha Bingo", web_app: { url: "https://" + "girmaybingo808.github.io" + "/bingo808gg/" } }]]
+        }
+      });
+    }
+  } catch (e) {}
+  res.sendStatus(200);
+});
+
+app.get('/admin/pay', (req, res) => {
+  if (req.query.pass !== ADMIN_PASS) return res.status(403).send("Access Denied");
+  const wId = Number(req.query.id);
+  const item = withdrawals.find(w => w.id === wId);
+  if (item) {
+    item.status = "Paid";
+    item.paidAt = Date.now();
+    saveDB();
+  }
+  res.redirect('/admin?pass=' + encodeURIComponent(ADMIN_PASS));
+});
+
 app.get('/admin', (req, res) => {
   if (req.query.pass !== ADMIN_PASS) return res.status(403).send("<h2>❌ Access Denied</h2>");
+  const fiveDaysMs = 5 * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const beforeLen = withdrawals.length;
+  withdrawals = withdrawals.filter(w => !(w.status === "Paid" && w.paidAt && (now - w.paidAt > fiveDaysMs)));
+  if (withdrawals.length !== beforeLen) saveDB();
+
   const userList = Object.values(users);
   const totalUserBal = userList.reduce((sum, u) => sum + u.balance, 0);
-  const wRows = withdrawals.map(w => `<tr><td>${w.name}</td><td>${w.phone}</td><td>${w.amount} ብር</td></tr>`).join('');
+  const wRows = withdrawals.map(w => {
+    const isPaid = w.status === "Paid";
+    const actionBtn = isPaid
+      ? `<span style="background:#16a34a;color:#fff;padding:5px 10px;border-radius:6px;font-weight:bold;display:inline-block">Paid ✅</span>`
+      : `<a href="/admin/pay?pass=${encodeURIComponent(ADMIN_PASS)}&id=${w.id}" style="background:#dc2626;color:#fff;padding:5px 10px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block">Not Paid</a>`;
+    return `<tr><td>${w.name}</td><td>${w.phone}</td><td>${w.amount} ብር</td><td>${actionBtn}</td></tr>`;
+  }).join('');
   const uRows = userList.map(u => `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.balance} ብር</td></tr>`).join('');
-  res.send(`<!DOCTYPE html><html lang="am"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Admin</title><style>body{font-family:sans-serif;background:#f1f5f9;padding:15px}.card{background:#fff;padding:15px;border-radius:10px;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#1e293b;color:#fff}</style></head><body><h2>📊 ሀበሻ ቢንጎ Admin</h2><div class="card"><p>💰 <strong>የቤቱ ትርፍ (20%):</strong> ${houseCommission} ብር</p><p>👥 <strong>ተጫዋቾች:</strong> ${userList.length} (ጠቅላላ ሂሳብ: ${totalUserBal} ብር)</p><p>🎱 <strong>ዙር:</strong> #${game.roundId}</p></div><div class="card"><h3>💸 Withdrawals</h3><table><tr><th>ተጫዋች</th><th>ስልክ</th><th>መጠን</th></tr>${wRows}</table></div><div class="card"><h3>👥 Users</h3><table><tr><th>ID</th><th>ስም</th><th>ሂሳብ</th></tr>${uRows}</table></div></body></html>`);
+  res.send(`<!DOCTYPE html><html lang="am"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Admin</title><style>body{font-family:sans-serif;background:#f1f5f9;padding:15px}.card{background:#fff;padding:15px;border-radius:10px;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#1e293b;color:#fff}</style></head><body><h2>📊 ሀበሻ ቢንጎ Admin</h2><div class="card"><p>💰 <strong>የቤቱ ትርፍ (20%):</strong> ${houseCommission} ብር</p><p>👥 <strong>ተጫዋቾች:</strong> ${userList.length} (ጠቅላላ ሂሳብ: ${totalUserBal} ብር)</p><p>🎱 <strong>ዙር:</strong> #${game.roundId}</p></div><div class="card"><h3>💸 Withdrawals</h3><table><tr><th>ተጫዋች</th><th>ስልክ</th><th>መጠን</th><th>ሁኔታ</th></tr>${wRows}</table></div><div class="card"><h3>👥 Users</h3><table><tr><th>ID</th><th>ስም</th><th>ሂሳብ</th></tr>${uRows}</table></div></body></html>`);
 });
 
 app.get('/', (req, res) => res.send('Habesha Bingo 24/7 Server is Live!'));
