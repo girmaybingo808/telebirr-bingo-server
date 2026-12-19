@@ -258,6 +258,70 @@ app.post('/api/withdraw', async (req, res) => {
   res.json({ balance: user.balance });
 });
 
+app.get('/api/admin/data', (req, res) => {
+  if (req.query.secret !== SMS_SECRET) return res.status(401).json({ error: "Invalid secret" });
+  res.json({ houseCommission, users, telebirrReceipts, withdrawRequests });
+});
+
+app.post('/api/admin/approve-withdraw', (req, res) => {
+  if (req.query.secret !== SMS_SECRET) return res.status(401).json({ error: "Invalid secret" });
+  const item = withdrawRequests.find(w => w.id === Number(req.body.id));
+  if (item) { item.status = "paid"; saveDB(); }
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/add-balance', (req, res) => {
+  if (req.query.secret !== SMS_SECRET) return res.status(401).json({ error: "Invalid secret" });
+  const u = getUser(req.body.userId, req.body.name);
+  u.balance += Number(req.body.amount || 0);
+  saveDB();
+  res.json({ ok: true, balance: u.balance });
+});
+
+app.get('/admin', (req, res) => {
+  res.send(`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Habesha Bingo Admin</title>
+<style>body{font-family:sans-serif;background:#f1f5f9;margin:0;padding:12px;color:#1e293b}
+.box{max-width:600px;margin:auto;background:#fff;padding:14px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+h2,h3{margin:8px 0;color:#0f172a}.stat{background:#1e293b;color:#fff;padding:12px;border-radius:10px;font-weight:bold;margin-bottom:12px;display:flex;justify-content:space-between}
+input,button{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14px}button{background:#16a34a;color:#fff;border:none;font-weight:bold;cursor:pointer}
+.row{border-bottom:1px solid #e2e8f0;padding:8px 0;font-size:13px;display:flex;justify-content:space-between;align-items:center}
+.badge{padding:2px 6px;border-radius:4px;font-size:11px;color:#fff}.pend{background:#f59e0b}.paid{background:#16a34a}</style></head>
+<body><div class="box"><h2>🎱 ሀበሻ ቢንጎ Admin Dashboard</h2>
+<div style="display:flex;gap:6px;margin-bottom:10px"><input id="sec" type="password" placeholder="Secret (habesha808secret)" style="flex:1"><button onclick="loadAdmin()">ግባ / Refresh</button></div>
+<div id="content" style="display:none">
+<div class="stat"><span>💰 የቤት ኮሚሽን (20%): <span id="comm">0</span> ብር</span><span>👥 ተጫዋቾች: <span id="uCnt">0</span></span></div>
+<h3>💸 የወጪ (Withdraw) ጥያቄዎች</h3><div id="wList"></div>
+<h3>📲 የ Telebirr ደረሰኞች (SMS Receipts)</h3><div id="rList"></div>
+<h3>👤 የተጫዋቾች ሂሳብ</h3><div id="uList"></div>
+</div></div>
+<script>
+function loadAdmin(){
+  const s=document.getElementById('sec').value.trim();
+  fetch('/api/admin/data?secret='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{
+    if(d.error){alert('❌ የይለፍ ቃል ተሳስቷል!');return;}
+    document.getElementById('content').style.display='block';
+    document.getElementById('comm').textContent=d.houseCommission;
+    const uArr=Object.values(d.users||{});
+    document.getElementById('uCnt').textContent=uArr.length;
+    document.getElementById('wList').innerHTML=(d.withdrawRequests||[]).slice().reverse().map(w=>
+      '<div class="row"><div><strong>'+w.name+'</strong> ('+w.phone+') - <b>'+w.amount+' ብር</b><br><small>'+w.time+'</small></div><div>'+
+      (w.status==='pending'?'<button onclick="approveW('+w.id+')">Approve ✅</button>':'<span class="badge paid">Paid ✅</span>')+'</div></div>'
+    ).join('')||'<p>ምንም የወጪ ጥያቄ የለም</p>';
+    document.getElementById('rList').innerHTML=Object.entries(d.telebirrReceipts||{}).reverse().map(([k,v])=>
+      '<div class="row"><span><b>'+k+'</b> — '+v.amount+' ብር</span><span class="badge '+(v.used?'paid':'pend')+'">'+(v.used?'Used':'Unused')+'</span></div>'
+    ).join('')||'<p>ምንም ደረሰኝ የለም</p>';
+    document.getElementById('uList').innerHTML=uArr.map(u=>
+      '<div class="row"><span>'+u.name+' (ID: '+u.id+')</span><b>'+u.balance+' ብር</b></div>'
+    ).join('');
+  });
+}
+function approveW(id){
+  const s=document.getElementById('sec').value.trim();
+  fetch('/api/admin/approve-withdraw?secret='+encodeURIComponent(s),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}).then(()=>loadAdmin());
+}
+</script></body></html>`);
+});
+
 app.get('/', (req, res) => res.send(`Habesha Bingo Live Server Running! House Commission: ${houseCommission} ETB`));
 
 app.listen(PORT, () => console.log(`Bingo server running on port ${PORT}`));
