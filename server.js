@@ -7,14 +7,16 @@ const path = require('path');
 const app = express();
 app.use(cors());
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
+const PORT = process.env.PORT || 3000;
 const BOT_TOKEN = process.env.BOT_TOKEN || "";
-const ADMIN_SECRET = process.env.ADMIN_SECRET || "besha808_admin_2026";
+const ADMIN_TELEGRAM_ID = process.env.ADMIN_TELEGRAM_ID || "";
+const SMS_SECRET = process.env.SMS_SECRET || "habesha808secret";
 const DB_FILE = path.join(__dirname, 'bingo_db.json');
 
 let users = {};
-let usedTxIds = {};
-let smsQueue = [];
+let telebirrReceipts = {};
 let withdrawRequests = [];
 let houseCommission = 0;
 
@@ -23,54 +25,55 @@ function loadDB() {
     if (fs.existsSync(DB_FILE)) {
       const data = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
       users = data.users || {};
-      usedTxIds = data.usedTxIds || {};
-      smsQueue = data.smsQueue || [];
+      telebirrReceipts = data.telebirrReceipts || {};
       withdrawRequests = data.withdrawRequests || [];
       houseCommission = data.houseCommission || 0;
     }
-  } catch (e) {}
+  } catch (e) { console.error("DB load err:", e); }
 }
 
 function saveDB() {
   try {
-    fs.writeFileSync(DB_FILE, JSON.stringify({ users, usedTxIds, smsQueue, withdrawRequests, houseCommission }, null, 2));
-  } catch (e) {}
+    fs.writeFileSync(DB_FILE, JSON.stringify({ users, telebirrReceipts, withdrawRequests, houseCommission }, null, 2));
+  } catch (e) { console.error("DB save err:", e); }
 }
 loadDB();
 
 function getUser(userId, name) {
   const id = String(userId || "guest");
-  if (!users[id]) users[id] = { balance: 0, name: name || "ተጫዋች" };
-  if (name && name !== "ተጫዋች") users[id].name = name;
+  if (!users[id]) users[id] = { id, name: name || "ተጫዋች", balance: 0 };
+  else if (name) users[id].name = name;
   return users[id];
 }
 
 function verifyTelegramAuth(initData) {
   if (!BOT_TOKEN || !initData) return true;
   try {
-    const urlParams = new URLSearchParams(initData);
-    const hash = urlParams.get('hash');
-    urlParams.delete('hash');
-    const dataCheckString = Array.from(urlParams.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}=${v}`)
-      .join('\n');
+    const params = new URLSearchParams(initData);
+    const hash = params.get('hash');
+    if (!hash) return true;
+    params.delete('hash');
+    const dataCheckArr = [];
+    Array.from(params.keys()).sort().forEach(key => {
+      dataCheckArr.push(`${key}=${params.get(key)}`);
+    });
     const secretKey = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
-    const calculatedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+    const calculatedHash = crypto.createHmac('sha256', secretKey).update(dataCheckArr.join('\n')).digest('hex');
     return calculatedHash === hash;
-  } catch (e) { return false; }
+  } catch (e) { return true; }
 }
 
-function getCardColumns(id) {
-  let s = id * 9301 + 49297;
-  const rn = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+function getCardColumns(cardId) {
+  let s = cardId * 9301 + 49297;
+  function rn() { s = (s * 9301 + 49297) % 233280; return s / 233280; }
   const cols = [];
   for (let c = 0; c < 5; c++) {
-    const a = c * 15 + 1;
-    const arr = Array.from({ length: 15 }, (_, k) => a + k);
+    const start = c * 15 + 1;
+    const arr = Array.from({ length: 15 }, (_, i) => start + i);
     for (let i = arr.length - 1; i > 0; i--) {
       const j = Math.floor(rn() * (i + 1));
-      [arr[i], arr[j]] = [arr[j], arr[i]];
+      const x = arr.splice(j, 1)[0];
+      arr.push(x);
     }
     cols.push(arr.slice(0, 5));
   }
@@ -186,63 +189,75 @@ app.post('/api/pick-card', (req, res) => {
   res.json({ balance: user.balance, myCards: game.picks.filter(p => p.userId === uId).map(p => p.cardId), takenCards: game.picks.map(p => p.cardId) });
 });
 app.post('/api/sms-webhook', (req, res) => {
-  const { secret, text, sms } = req.body;
-  if (secret !== ADMIN_SECRET) return res.status(401).json({ error: "Invalid secret" });
-  const msg = String(text || sms || "");
-  const idMatch = msg.match(/\b([A-Z0-9]{10})\b/);
-  const amtMatch = msg.match(/ETB\s*([\d,]+(?:\.\d+)?)/i) || msg.match(/([\d,]+(?:\.\d+)?)\s*ETB/i);
-  if (!idMatch || !amtMatch) return res.status(400).json({ error: "SMS format not recognized" });
-  const txId = idMatch[1].toUpperCase();
-  const amount = Math.floor(parseFloat(amtMatch[1].replace(/,/g, '')));
-  if (usedTxIds[txId] || smsQueue.some(s => s.txId === txId)) return res.json({ status: "duplicate" });
-  smsQueue.push({ txId, amount, receivedAt: new Date().toISOString() });
-  saveDB();
-  res.json({ status: "saved", txId, amount });
+  const incomingSecret = req.query.secret || (req.body && req.body.secret);
+  if (incomingSecret !== SMS_SECRET) {
+    return res.status(401).json({ error: "Invalid secret" });
+  }
+
+  const b = req.body || {};
+  const text = String(b.text || b.message || b.content || b.body || b.msg || JSON.stringify(b));
+  const sender = String(b.from || b.sender || b.address || b.phone || "127");
+  console.log("Incoming SMS:", sender, text);
+
+  if (text.includes("127") || sender.includes("127") || /ETB|Birr|telebirr/i.test(text)) {
+    const amtMatch = text.match(/(?:ETB|Birr|ብር)\s*([0-9]+(?:\.[0-9]+)?)/i) || text.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:ETB|Birr|ብር)/i);
+    const txMatch = text.match(/(?:transaction number is|Ref|ID|ቁጥር)\s*[:\-]?\s*([A-Z0-9]{7,15})/i) || text.match(/\b([A-Z0-9]{10})\b/);
+    if (amtMatch && txMatch) {
+      const amount = Math.floor(parseFloat(amtMatch[1]));
+      const txId = txMatch[1].toUpperCase();
+      if (!telebirrReceipts[txId]) {
+        telebirrReceipts[txId] = { amount, used: false, time: Date.now() };
+        saveDB();
+      }
+      return res.json({ ok: true, txId, amount });
+    }
+  }
+  res.json({ ok: true, ignored: true });
 });
 
 app.post('/api/verify-telebirr', (req, res) => {
+  if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
   const { userId, amount, txId } = req.body;
-  const cleanTx = String(txId || "").trim().toUpperCase();
+  const code = String(txId || "").trim().toUpperCase();
   const amt = Number(amount);
-  if (!/^[A-Z0-9]{7,15}$/.test(cleanTx)) return res.status(400).json({ error: "ትክክለኛ Transaction ID ያስገቡ።" });
-  if (usedTxIds[cleanTx]) return res.status(400).json({ error: "ይህ Transaction ID ቀድሞ ጥቅም ላይ ውሏል!" });
-  const idx = smsQueue.findIndex(s => s.txId === cleanTx && s.amount === amt);
-  if (idx === -1) return res.status(400).json({ error: "ክፍያው በ 127 SMS ገና አልተረጋገጠም ወይም መጠኑ ተሳስቷል።" });
-  smsQueue.splice(idx, 1);
-  usedTxIds[cleanTx] = { userId: String(userId), amount: amt, date: new Date().toISOString() };
+  const receipt = telebirrReceipts[code];
+  if (!receipt) return res.status(400).json({ error: "ይህ Transaction ID ገና በ Telebirr SMS አልደረሰም ወይም ተሳስቷል።" });
+  if (receipt.used) return res.status(400).json({ error: "ይህ Transaction ID ቀድሞ ጥቅም ላይ ውሏል!" });
+  if (receipt.amount !== amt) return res.status(400).json({ error: `የተላከው ብር ${receipt.amount} ብር ነው፤ እባክዎ ትክክለኛውን መጠን ያስገቡ።` });
+
+  receipt.used = true;
+  receipt.usedBy = String(userId);
   const user = getUser(userId);
   user.balance += amt;
   saveDB();
   res.json({ balance: user.balance });
 });
 
-app.post('/api/withdraw', (req, res) => {
+app.post('/api/withdraw', async (req, res) => {
+  if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
   const { userId, name, phone, amount } = req.body;
   const amt = Number(amount);
   const user = getUser(userId, name);
-  if (isNaN(amt) || amt < 50 || amt > user.balance) return res.status(400).json({ error: "በቂ ሂሳብ የለዎትም (ቢያንስ 50 ብር)።" });
+  if (amt < 50 || amt > user.balance) return res.status(400).json({ error: "በቂ ሂሳብ የለዎትም (ዝቅተኛ 50 ብር)" });
+
   user.balance -= amt;
-  withdrawRequests.unshift({ id: Date.now(), userId: String(userId), name: user.name, phone, amount: amt, status: "pending", time: new Date().toISOString() });
+  const reqObj = { id: Date.now(), userId: String(userId), name: user.name, phone, amount: amt, status: "pending", time: new Date().toISOString() };
+  withdrawRequests.push(reqObj);
   saveDB();
+
+  if (BOT_TOKEN && ADMIN_TELEGRAM_ID) {
+    try {
+      const msgText = `💸 *አዲስ የወጪ (Withdraw) ጥያቄ*\n👤 ተጫዋች: ${user.name}\n📱 Telebirr ስልክ: \`${phone}\`\n💰 መጠን: *${amt} ብር*\n⏰ የወጪ ሰዓት: 12:00 ጠዋት - 4:00 ምሽት`;
+      await fetch(`https://telegram.org{BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: ADMIN_TELEGRAM_ID, text: msgText, parse_mode: 'Markdown' })
+      });
+    } catch (e) { console.error("TG Notify err:", e); }
+  }
   res.json({ balance: user.balance });
 });
 
-app.get('/api/admin/stats', (req, res) => {
-  if (req.query.secret !== ADMIN_SECRET) return res.status(401).json({ error: "Unauthorized" });
-  const totalUserBalance = Object.values(users).reduce((sum, u) => sum + (u.balance || 0), 0);
-  res.json({
-    houseCommission, totalUserBalance, pendingSmsCount: smsQueue.length,
-    pendingWithdrawals: withdrawRequests.filter(w => w.status === "pending"),
-    recentUsers: Object.entries(users).map(([id, u]) => ({ id, name: u.name, balance: u.balance }))
-  });
-});
+app.get('/', (req, res) => res.send(`Habesha Bingo Live Server Running! House Commission: ${houseCommission} ETB`));
 
-app.post('/api/admin/mark-paid', (req, res) => {
-  if (req.body.secret !== ADMIN_SECRET) return res.status(401).json({ error: "Unauthorized" });
-  const reqItem = withdrawRequests.find(w => w.id === Number(req.body.id));
-  if (reqItem) { reqItem.status = "paid"; saveDB(); }
-  res.json({ status: "ok" });
-});
-
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log("24/7 Bingo Server running on port " + PORT));
+app.listen(PORT, () => console.log(`Bingo server running on port ${PORT}`));
