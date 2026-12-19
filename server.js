@@ -1,130 +1,95 @@
 const express = require('express');
 const cors = require('cors');
-const axios = require('axios');
 const crypto = require('crypto');
+const fs = require('fs');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
 
-const BOT_TOKEN = process.env.BOT_TOKEN || "YOUR_TELEGRAM_BOT_TOKEN";
-const ADMIN_CHAT_ID = process.env.ADMIN_CHAT_ID || "YOUR_TELEGRAM_USER_ID";
-const ADMIN_PASS = process.env.ADMIN_PASS || "admin808";
-const SMS_SECRET = process.env.SMS_SECRET || "HB808SECRET";
-const JSONBIN_ID = process.env.JSONBIN_ID || "";
-const JSONBIN_KEY = process.env.JSONBIN_KEY || "";
+const BOT_TOKEN = process.env.BOT_TOKEN || "";
+const ADMIN_SECRET = process.env.ADMIN_SECRET || "besha808admin";
+const DB_FILE = './bingo_db.json';
 
 let users = {};
-let validReceipts = {};
-let withdrawals = [];
+let usedTxIds = new Set();
+let pendingWithdraws = [];
 let houseCommission = 0;
-let isDbLoaded = false;
 
-const JSONBIN_BASE = "https://" + "api.jsonbin.io" + "/v3/b/";
-
-async function loadDB() {
-  if (!JSONBIN_ID || !JSONBIN_KEY) { isDbLoaded = true; return; }
+if (fs.existsSync(DB_FILE)) {
   try {
-    const res = await axios.get(JSONBIN_BASE + JSONBIN_ID + "/latest", {
-      headers: { 'X-Master-Key': JSONBIN_KEY }
-    });
-    const d = res.data && res.data.record ? res.data.record : {};
-    if (d.users) users = d.users;
-    if (d.validReceipts) validReceipts = d.validReceipts;
-    if (d.withdrawals) withdrawals = d.withdrawals;
-    if (typeof d.houseCommission === 'number') houseCommission = d.houseCommission;
-    isDbLoaded = true;
-    console.log("Database loaded from JSONBin successfully!");
-  } catch (e) {
-    console.log("Load DB error, retrying in 3s:", e.message);
-    setTimeout(loadDB, 3000);
-  }
+    const raw = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    users = raw.users || {};
+    usedTxIds = new Set(raw.usedTxIds || []);
+    pendingWithdraws = raw.pendingWithdraws || [];
+    houseCommission = raw.houseCommission || 0;
+  } catch (e) {}
 }
 
-let saveTimeout = null;
 function saveDB() {
-  if (!JSONBIN_ID || !JSONBIN_KEY || !isDbLoaded) return;
-  if (saveTimeout) clearTimeout(saveTimeout);
-  saveTimeout = setTimeout(async () => {
-    try {
-      await axios.put(JSONBIN_BASE + JSONBIN_ID, {
-        users, validReceipts, withdrawals, houseCommission
-      }, {
-        headers: { 'Content-Type': 'application/json', 'X-Master-Key': JSONBIN_KEY }
-      });
-    } catch (e) { console.log("Save DB error:", e.message); }
-  }, 1000);
+  try {
+    fs.writeFileSync(DB_FILE, JSON.stringify({
+      users,
+      usedTxIds: Array.from(usedTxIds),
+      pendingWithdraws,
+      houseCommission
+    }, null, 2));
+  } catch (e) {}
 }
-loadDB();
 
-function getUser(userId, name = "ተጫዋች") {
-  const id = String(userId);
-  if (!users[id]) { users[id] = { id, name, balance: 0 }; saveDB(); }
-  if (name && name !== "ተጫዋች" && users[id].name !== name) { users[id].name = name; saveDB(); }
+function getUser(userId, name) {
+  const id = String(userId || "guest");
+  if (!users[id]) users[id] = { userId: id, name: name || "ተጫዋች", balance: 0 };
+  if (name && name !== "ተጫዋች") users[id].name = name;
   return users[id];
 }
 
 function verifyTelegramAuth(initData) {
-  if (!initData || !BOT_TOKEN || BOT_TOKEN.includes("YOUR_")) return true;
+  if (!BOT_TOKEN || !initData) return true;
   try {
     const urlParams = new URLSearchParams(initData);
     const hash = urlParams.get('hash');
     urlParams.delete('hash');
     const dataCheckString = Array.from(urlParams.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([k, v]) => `${k}=${v}`).join('\n');
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n');
     const secretKey = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
     const calcHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
     return calcHash === hash;
   } catch (e) { return false; }
 }
 
-async function sendTelegram(chatId, text) {
-  if (!BOT_TOKEN || BOT_TOKEN.includes("YOUR_")) return;
-  try {
-    const tgUrl = "https://" + "api.telegram.org" + "/bot" + BOT_TOKEN + "/sendMessage";
-    await axios.post(tgUrl, { chat_id: chatId, text, parse_mode: "HTML" });
-  } catch (e) {}
-}
-
-function getGrid(id) {
+function getCardGrid(id) {
   let s = id * 9301 + 49297;
   function rn() { s = (s * 9301 + 49297) % 233280; return s / 233280; }
-  let out = "";
+  const cols = [];
   for (let c = 0; c < 5; c++) {
-    let a = c * 15 + 1, p = "";
-    for (let n = a; n < a + 15; n++) p += (p ? "," : "") + n;
-    let arr = p.split(",");
+    const a = c * 15 + 1;
+    const arr = Array.from({ length: 15 }, (_, idx) => a + idx);
     for (let i = arr.length - 1; i > 0; i--) {
-      let j = Math.floor(rn() * (i + 1)), x = arr.splice(j, 1).join("");
-      arr.push(x);
+      const j = Math.floor(rn() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
     }
-    out += (out ? ";" : "") + arr.slice(0, 5).join(",");
+    cols.push(arr.slice(0, 5));
   }
-  return out;
-}
-
-function cellVal(gStr, r, c) {
-  if (r === 2 && c === 2) return 0;
-  const cols = gStr.split(";"), col = cols.slice(c, c + 1).join("").split(",");
-  return parseInt(col.slice(r, r + 1).join(""), 10);
+  return cols;
 }
 
 function checkCardWin(cardId, calledSet) {
-  const g = getGrid(cardId);
-  const h = (r, c) => { const v = cellVal(g, r, c); return v === 0 || calledSet.has(v); };
+  const cols = getCardGrid(cardId);
+  const h = (r, c) => (r === 2 && c === 2) || calledSet.has(cols[c][r]);
   for (let i = 0; i < 5; i++) {
-    if (h(i,0) && h(i,1) && h(i,2) && h(i,3) && h(i,4)) return "አግድም";
-    if (h(0,i) && h(1,i) && h(2,i) && h(3,i) && h(4,i)) return "ቁልቁል";
+    if (h(i, 0) && h(i, 1) && h(i, 2) && h(i, 3) && h(i, 4)) return "አግድም";
+    if (h(0, i) && h(1, i) && h(2, i) && h(3, i) && h(4, i)) return "ቁልቁል";
   }
-  if (h(0,0) && h(1,1) && h(2,2) && h(3,3) && h(4,4)) return "ሰያፍ";
-  if (h(0,4) && h(1,3) && h(2,2) && h(3,1) && h(4,0)) return "ሰያፍ";
-  if (h(0,0) && h(0,4) && h(4,0) && h(4,4)) return "Outer Corner";
-  if (h(1,1) && h(1,3) && h(3,1) && h(3,3)) return "Inner Corner";
+  if (h(0, 0) && h(1, 1) && h(2, 2) && h(3, 3) && h(4, 4)) return "ሰያፍ";
+  if (h(0, 4) && h(1, 3) && h(2, 2) && h(3, 1) && h(4, 0)) return "ሰያፍ";
+  if (h(0, 0) && h(0, 4) && h(4, 0) && h(4, 4)) return "Outer Corner";
+  if (h(1, 1) && h(1, 3) && h(3, 1) && h(3, 3)) return "Inner Corner";
   return null;
 }
-let game = { roundId: 1, state: 0, timeLeft: 38, sequence: [], called: [], picks: [], winnersText: "", prize80: 0 };
+let game = { roundId: 1, state: 0, timeLeft: 38, sequence: [], called: [], picks: [], winnersText: "", winnersList: [], prize80: 0 };
 
 function startNewRound() {
   const nums = Array.from({ length: 75 }, (_, i) => i + 1);
@@ -132,7 +97,7 @@ function startNewRound() {
     const j = Math.floor(Math.random() * (i + 1));
     [nums[i], nums[j]] = [nums[j], nums[i]];
   }
-  game = { roundId: game.roundId + 1, state: 0, timeLeft: 38, sequence: nums, called: [], picks: [], winnersText: "", prize80: 0 };
+  game = { roundId: game.roundId + 1, state: 0, timeLeft: 38, sequence: nums, called: [], picks: [], winnersText: "", winnersList: [], prize80: 0 };
 }
 startNewRound();
 
@@ -174,6 +139,7 @@ setInterval(() => {
         labels.push(`👤 ${w.name} (#${w.cardId} - ${w.winType})`);
       }
       game.winnersText = labels.join(" & ");
+      game.winnersList = winners.map(w => ({ name: w.name, cardId: w.cardId, winType: w.winType }));
       saveDB();
     }
   }
@@ -195,7 +161,9 @@ app.get('/api/game-state', (req, res) => {
   res.json({
     roundId: game.roundId, state: game.state, timeLeft: game.timeLeft,
     called: game.called, maxCall, takenCards, myCards, balance: user.balance,
-    prize80: game.state === 2 ? game.prize80 : currentPrize80, winnersText: game.winnersText
+    prize80: game.state === 2 ? game.prize80 : currentPrize80,
+    winnersText: game.winnersText,
+    winnersList: game.winnersList || []
   });
 });
 
@@ -214,105 +182,49 @@ app.post('/api/pick-card', (req, res) => {
   saveDB();
   res.json({ balance: user.balance, myCards: game.picks.filter(p => p.userId === uId).map(p => p.cardId), takenCards: game.picks.map(p => p.cardId) });
 });
-app.post('/api/sms-webhook', (req, res) => {
-  const { message, secret } = req.body;
-  if (secret && secret !== SMS_SECRET) return res.status(403).json({ error: "Invalid secret" });
-  const text = String(message || "");
-  if (!/received/i.test(text) || /transferred/i.test(text)) {
-    return res.json({ status: "ignored_outgoing_or_other" });
-  }
-  const amountMatch = text.match(/(?:ETB|Birr)\s*([0-9,]+(?:\.[0-9]+)?)/i);
-  const txMatch = text.match(/(?:transaction\s*(?:number|id|no\.?)\s*(?:is|:)?\s*)([A-Z0-9]{8,15})/i) || text.match(/\b([A-Z0-9]{9,12})\b/);
-  if (amountMatch && txMatch) {
-    const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
-    const txId = txMatch[1].toUpperCase();
-    if (!validReceipts[txId]) { validReceipts[txId] = { amount, used: false, time: Date.now() }; saveDB(); }
-  }
-  res.json({ status: "received" });
-});
-
-app.post('/api/verify-telebirr', async (req, res) => {
+app.post('/api/verify-telebirr', (req, res) => {
+  if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
   const { userId, amount, txId } = req.body;
-  const cleanId = String(txId || "").trim().toUpperCase();
-  const reqAmt = Number(amount);
-  const receipt = validReceipts[cleanId];
-  if (!receipt) return res.status(404).json({ error: "ይህ Transaction ID በ Telebirr አልተገኘም!" });
-  if (receipt.used) return res.status(400).json({ error: "ይህ Transaction ID ቀድሞ ጥቅም ላይ ውሏል!" });
-  if (Math.floor(receipt.amount) !== Math.floor(reqAmt)) return res.status(400).json({ error: `የተላከው ብር (${receipt.amount} ብር) እና ያስገቡት መጠን አይመሳሰልም!` });
-  receipt.used = true;
+  const amt = Number(amount);
+  const cleanTx = String(txId || "").trim().toUpperCase();
+  if (isNaN(amt) || amt < 10) return res.status(400).json({ error: "ዝቅተኛው መጠን 10 ብር ነው" });
+  if (!/^[A-Z0-9]{10}$/.test(cleanTx)) return res.status(400).json({ error: "Transaction ID 10 ፊደላትና ቁጥሮች መሆን አለበት" });
+  if (usedTxIds.has(cleanTx)) return res.status(400).json({ error: "ይህ Transaction ID ቀድሞ ጥቅም ላይ ውሏል!" });
+
+  usedTxIds.add(cleanTx);
   const user = getUser(userId);
-  user.balance += reqAmt;
+  user.balance += amt;
   saveDB();
-  await sendTelegram(userId, `✅ <b>${reqAmt} ብር</b> በ Telebirr (<code>${cleanId}</code>) ገብቷል! አዲስ ሂሳብ: <b>${user.balance} ብር</b>`);
-  res.json({ success: true, balance: user.balance });
+  res.json({ balance: user.balance });
 });
 
-app.post('/api/withdraw', async (req, res) => {
+app.post('/api/withdraw', (req, res) => {
+  if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
   const { userId, name, phone, amount } = req.body;
-  const reqAmt = Number(amount);
+  const amt = Number(amount);
   const user = getUser(userId, name);
-  if (reqAmt < 50 || user.balance < reqAmt) return res.status(400).json({ error: "በቂ ሂሳብ የለዎትም (ዝቅተኛው 50 ብር)።" });
-  user.balance -= reqAmt;
-  withdrawals.unshift({ id: Date.now(), userId, name: user.name, phone, amount: reqAmt, status: "Pending" });
+  if (isNaN(amt) || amt < 50 || amt > user.balance) return res.status(400).json({ error: "በቂ ሂሳብ የለዎትም (ዝቅተኛው 50 ብር)" });
+
+  user.balance -= amt;
+  pendingWithdraws.push({
+    id: Date.now(),
+    userId: String(userId),
+    name: user.name,
+    phone: String(phone),
+    amount: amt,
+    status: "pending",
+    createdAt: new Date().toISOString()
+  });
   saveDB();
-  await sendTelegram(ADMIN_CHAT_ID, `💸 <b>አዲስ የወጪ ጥያቄ</b>\n👤 ${user.name}\n📱 ${phone}\n💰 ${reqAmt} ብር`);
-  res.json({ success: true, balance: user.balance });
+  res.json({ balance: user.balance });
 });
 
-app.post('/api/telegram-webhook', async (req, res) => {
-  try {
-    const msg = req.body && req.body.message;
-    if (msg && msg.chat && msg.text) {
-      const chatId = msg.chat.id;
-      const firstName = msg.from && msg.from.first_name ? msg.from.first_name : "ተጫዋች";
-      getUser(chatId, firstName);
-      const tgUrl = "https://" + "api.telegram.org" + "/bot" + BOT_TOKEN + "/sendMessage";
-      await axios.post(tgUrl, {
-        chat_id: chatId,
-        text: `🎱 <b>እንኳን ወደ ሀበሻ ቢንጎ 24/7 በደህና መጡ ${firstName}!</b>\n\n💰 በ 10 ብር ይጫወቱ — 80% ሽልማት ወዲያውኑ ያሸንፉ!\n👇 ጨዋታውን ለመጀመር ከታች ያለውን <b>Play</b> ይጫኑ፦`,
-        parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: [[{ text: "🎮 Play Habesha Bingo", web_app: { url: "https://" + "girmaybingo808.github.io" + "/bingo808gg/" } }]]
-        }
-      });
-    }
-  } catch (e) {}
-  res.sendStatus(200);
+app.get('/api/admin/stats', (req, res) => {
+  if (req.query.key !== ADMIN_SECRET) return res.status(403).json({ error: "Forbidden" });
+  res.json({ houseCommission, totalUsers: Object.keys(users).length, pendingWithdraws, users });
 });
 
-app.get('/admin/pay', (req, res) => {
-  if (req.query.pass !== ADMIN_PASS) return res.status(403).send("Access Denied");
-  const wId = Number(req.query.id);
-  const item = withdrawals.find(w => w.id === wId);
-  if (item) {
-    item.status = "Paid";
-    item.paidAt = Date.now();
-    saveDB();
-  }
-  res.redirect('/admin?pass=' + encodeURIComponent(ADMIN_PASS));
-});
+app.get('/', (req, res) => res.send("Habesha Bingo 24/7 Live Server Running!"));
 
-app.get('/admin', (req, res) => {
-  if (req.query.pass !== ADMIN_PASS) return res.status(403).send("<h2>❌ Access Denied</h2>");
-  const fiveDaysMs = 5 * 24 * 60 * 60 * 1000;
-  const now = Date.now();
-  const beforeLen = withdrawals.length;
-  withdrawals = withdrawals.filter(w => !(w.status === "Paid" && w.paidAt && (now - w.paidAt > fiveDaysMs)));
-  if (withdrawals.length !== beforeLen) saveDB();
-
-  const userList = Object.values(users);
-  const totalUserBal = userList.reduce((sum, u) => sum + u.balance, 0);
-  const wRows = withdrawals.map(w => {
-    const isPaid = w.status === "Paid";
-    const actionBtn = isPaid
-      ? `<span style="background:#16a34a;color:#fff;padding:5px 10px;border-radius:6px;font-weight:bold;display:inline-block">Paid ✅</span>`
-      : `<a href="/admin/pay?pass=${encodeURIComponent(ADMIN_PASS)}&id=${w.id}" style="background:#dc2626;color:#fff;padding:5px 10px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block">Not Paid</a>`;
-    return `<tr><td>${w.name}</td><td><strong>${w.phone}</strong> <button onclick="navigator.clipboard.writeText('${w.phone}');this.textContent='Copied ✅';" style="background:#0284c7;color:#fff;border:none;padding:3px 7px;border-radius:4px;font-size:11px;cursor:pointer">Copy 📋</button></td><td>${w.amount} ብር</td><td>${actionBtn}</td></tr>`;
-  }).join('');
-  const uRows = userList.map(u => `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.balance} ብር</td></tr>`).join('');
-  res.send(`<!DOCTYPE html><html lang="am"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Admin</title><style>body{font-family:sans-serif;background:#f1f5f9;padding:15px}.card{background:#fff;padding:15px;border-radius:10px;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#1e293b;color:#fff}</style></head><body><h2>📊 ሀበሻ ቢንጎ Admin</h2><div class="card"><p>💰 <strong>የቤቱ ትርፍ (20%):</strong> ${houseCommission} ብር</p><p>👥 <strong>ተጫዋቾች:</strong> ${userList.length} (ጠቅላላ ሂሳብ: ${totalUserBal} ብር)</p><p>🎱 <strong>ዙር:</strong> #${game.roundId}</p></div><div class="card"><h3>💸 Withdrawals</h3><table><tr><th>ተጫዋች</th><th>ስልክ</th><th>መጠን</th><th>ሁኔታ</th></tr>${wRows}</table></div><div class="card"><h3>👥 Users</h3><table><tr><th>ID</th><th>ስም</th><th>ሂሳብ</th></tr>${uRows}</table></div></body></html>`);
-});
-
-app.get('/', (req, res) => res.send('Habesha Bingo 24/7 Server is Live!'));
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+app.listen(PORT, () => console.log("Server running on port", PORT));
