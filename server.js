@@ -93,7 +93,7 @@ function checkCardWin(cardId, calledSet) {
   if (hit(1,1) && hit(1,3) && hit(3,1) && hit(3,3)) return "Inner Corner";
   return null;
 }
-let game = { roundId: 0, state: 0, timeLeft: 38, sequence: [], called: [], picks: [], winnersText: "", winnersList: [], prize80: 0 };
+let game = { roundId: 1, state: 0, timeLeft: 38, sequence: [], called: [], picks: [], winnersText: "", winnersList: [], prize80: 0 };
 
 function startNewRound() {
   const nums = Array.from({ length: 75 }, (_, i) => i + 1);
@@ -260,7 +260,7 @@ app.post('/api/withdraw', async (req, res) => {
 
 app.get('/api/admin/data', (req, res) => {
   if (req.query.secret !== SMS_SECRET) return res.status(401).json({ error: "Invalid secret" });
-  res.json({ houseCommission, users, telebirrReceipts, withdrawRequests });
+  res.json({ roundId: game.roundId, houseCommission, users, telebirrReceipts, withdrawRequests });
 });
 
 app.post('/api/admin/approve-withdraw', (req, res) => {
@@ -282,32 +282,40 @@ app.get('/admin', (req, res) => {
   res.send(`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Habesha Bingo Admin</title>
 <style>body{font-family:sans-serif;background:#f1f5f9;margin:0;padding:12px;color:#1e293b}
 .box{max-width:600px;margin:auto;background:#fff;padding:14px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
-h2,h3{margin:8px 0;color:#0f172a}.stat{background:#1e293b;color:#fff;padding:12px;border-radius:10px;font-weight:bold;margin-bottom:12px;display:flex;justify-content:space-between}
-input,button{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14px}
-.btn-in{background:#16a34a;color:#fff;border:none;font-weight:bold;cursor:pointer}
-.btn-red{background:#dc2626;color:#fff;border:none;font-weight:bold;cursor:pointer;padding:6px 10px;border-radius:6px}
+h2,h3{margin:8px 0;color:#0f172a}.stat{background:#1e293b;color:#fff;padding:12px;border-radius:10px;font-weight:bold;margin-bottom:12px;display:flex;justify-content:space-between;font-size:13px;gap:6px;flex-wrap:wrap}
+input,button{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14px}button{background:#16a34a;color:#fff;border:none;font-weight:bold;cursor:pointer}
+.cp-btn{background:#0284c7;padding:3px 7px;font-size:11px;border-radius:5px;margin-left:4px}
 .row{border-bottom:1px solid #e2e8f0;padding:8px 0;font-size:13px;display:flex;justify-content:space-between;align-items:center}
-.badge{padding:4px 8px;border-radius:6px;font-size:12px;color:#fff;font-weight:bold}.pend{background:#dc2626}.paid{background:#16a34a}</style></head>
+.badge{padding:3px 7px;border-radius:5px;font-size:11px;color:#fff;font-weight:bold}.pend{background:#dc2626}.paid{background:#16a34a}</style></head>
 <body><div class="box"><h2>🎱 ሀበሻ ቢንጎ Admin Dashboard</h2>
-<div style="display:flex;gap:6px;margin-bottom:10px"><input id="sec" type="password" placeholder="Password (808ggg)" style="flex:1"><button class="btn-in" onclick="loadAdmin()">ግባ / Refresh</button></div>
+<div style="display:flex;gap:6px;margin-bottom:10px"><input id="sec" type="password" placeholder="Secret (808ggg)" style="flex:1"><button onclick="loadAdmin()">ግባ / Refresh</button></div>
 <div id="content" style="display:none">
-<div class="stat"><span>💰 የቤት ኮሚሽን (20%): <span id="comm">0</span> ብር</span><span>👥 ተጫዋቾች: <span id="uCnt">0</span></span></div>
+<div class="stat"><span>💰 ኮሚሽን (20%): <span id="comm">0</span> ብር</span><span>🎯 ዙር #<span id="rnd">1</span></span><span>👥 ተጫዋቾች: <span id="uCnt">0</span></span></div>
 <h3>💸 የወጪ (Withdraw) ጥያቄዎች</h3><div id="wList"></div>
 <h3>📲 የ Telebirr ደረሰኞች (SMS Receipts)</h3><div id="rList"></div>
 <h3>👤 የተጫዋቾች ሂሳብ</h3><div id="uList"></div>
 </div></div>
 <script>
+function cpPh(btn,ph){
+  const ta=document.createElement('textarea');ta.value=ph;document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');}catch(e){}
+  document.body.removeChild(ta);
+  if(navigator.clipboard)navigator.clipboard.writeText(ph).catch(()=>{});
+  btn.textContent='Copied ✅';btn.style.background='#16a34a';
+  setTimeout(()=>{btn.textContent='Copy 📋';btn.style.background='#0284c7';},1500);
+}
 function loadAdmin(){
   const s=document.getElementById('sec').value.trim();
   fetch('/api/admin/data?secret='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{
     if(d.error){alert('❌ የይለፍ ቃል ተሳስቷል!');return;}
     document.getElementById('content').style.display='block';
     document.getElementById('comm').textContent=d.houseCommission;
+    document.getElementById('rnd').textContent=d.roundId||1;
     const uArr=Object.values(d.users||{});
     document.getElementById('uCnt').textContent=uArr.length;
     document.getElementById('wList').innerHTML=(d.withdrawRequests||[]).slice().reverse().map(w=>
-      '<div class="row"><div><strong>'+w.name+'</strong> ('+w.phone+') - <b>'+w.amount+' ብር</b><br><small>'+w.time+'</small></div><div>'+
-      (w.status==='pending'?'<button class="btn-red" onclick="approveW('+w.id+')">Not Paid ⏳ (Approve)</button>':'<span class="badge paid">Paid ✅</span>')+'</div></div>'
+      '<div class="row"><div><strong>'+w.name+'</strong> ('+w.phone+') <button class="cp-btn" onclick="cpPh(this,\\''+w.phone+'\\')">Copy 📋</button> - <b>'+w.amount+' ብር</b><br><small>'+w.time+'</small></div><div>'+
+      (w.status==='pending'?'<span class="badge pend" style="margin-right:4px">Not Paid ❌</span><button onclick="approveW('+w.id+')">Approve ✅</button>':'<span class="badge paid">Paid ✅</span>')+'</div></div>'
     ).join('')||'<p>ምንም የወጪ ጥያቄ የለም</p>';
     document.getElementById('rList').innerHTML=Object.entries(d.telebirrReceipts||{}).reverse().map(([k,v])=>
       '<div class="row"><span><b>'+k+'</b> — '+v.amount+' ብር</span><span class="badge '+(v.used?'paid':'pend')+'">'+(v.used?'Used':'Unused')+'</span></div>'
