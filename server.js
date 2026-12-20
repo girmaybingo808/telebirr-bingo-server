@@ -286,9 +286,10 @@ h2,h3{margin:8px 0;color:#0f172a}.stat{background:#1e293b;color:#fff;padding:12p
 input,button{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14px}button{background:#16a34a;color:#fff;border:none;font-weight:bold;cursor:pointer}
 .cp-btn{background:#0284c7;padding:3px 7px;font-size:11px;border-radius:5px;margin-left:4px}
 .row{border-bottom:1px solid #e2e8f0;padding:8px 0;font-size:13px;display:flex;justify-content:space-between;align-items:center}
-.badge{padding:3px 7px;border-radius:5px;font-size:11px;color:#fff;font-weight:bold}.pend{background:#dc2626}.paid{background:#16a34a}</style></head>
+.badge{padding:5px 10px;border-radius:6px;font-size:12px;color:#fff;font-weight:bold;border:none}.pend{background:#dc2626;cursor:pointer}.paid{background:#16a34a}</style></head>
 <body><div class="box"><h2>🎱 ሀበሻ ቢንጎ Admin Dashboard</h2>
-<div style="display:flex;gap:6px;margin-bottom:10px"><input id="sec" type="password" placeholder="Secret (808ggg)" style="flex:1"><button onclick="loadAdmin()">ግባ / Refresh</button></div>
+<div id="loginBox" style="display:flex;gap:6px;margin-bottom:10px"><input id="sec" type="password" placeholder="Secret (808ggg)" style="flex:1"><button onclick="loginAdmin()">ግባ</button></div>
+<div id="topBar" style="display:none;justify-content:space-between;margin-bottom:10px"><button onclick="loadAdmin()" style="background:#0284c7">🔄 Refresh</button><button onclick="logoutAdmin()" style="background:#64748b">🔒 Logout</button></div>
 <div id="content" style="display:none">
 <div class="stat"><span>💰 ኮሚሽን (20%): <span id="comm">0</span> ብር</span><span>🎯 ዙር #<span id="rnd">1</span></span><span>👥 ተጫዋቾች: <span id="uCnt">0</span></span></div>
 <h3>💸 የወጪ (Withdraw) ጥያቄዎች</h3><div id="wList"></div>
@@ -296,6 +297,30 @@ input,button{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14
 <h3>👤 የተጫዋቾች ሂሳብ</h3><div id="uList"></div>
 </div></div>
 <script>
+const FOUR_HOURS = 4 * 60 * 60 * 1000;
+function getSavedSecret(){
+  const s = localStorage.getItem('admin_sec');
+  const t = Number(localStorage.getItem('admin_sec_time') || 0);
+  if(s && (Date.now() - t < FOUR_HOURS)) return s;
+  localStorage.removeItem('admin_sec');
+  localStorage.removeItem('admin_sec_time');
+  return '';
+}
+function loginAdmin(){
+  const s = document.getElementById('sec').value.trim();
+  if(!s) return;
+  localStorage.setItem('admin_sec', s);
+  localStorage.setItem('admin_sec_time', String(Date.now()));
+  loadAdmin();
+}
+function logoutAdmin(){
+  localStorage.removeItem('admin_sec');
+  localStorage.removeItem('admin_sec_time');
+  document.getElementById('content').style.display='none';
+  document.getElementById('topBar').style.display='none';
+  document.getElementById('loginBox').style.display='flex';
+  document.getElementById('sec').value='';
+}
 function cpPh(btn,ph){
   const ta=document.createElement('textarea');ta.value=ph;document.body.appendChild(ta);ta.select();
   try{document.execCommand('copy');}catch(e){}
@@ -305,9 +330,14 @@ function cpPh(btn,ph){
   setTimeout(()=>{btn.textContent='Copy 📋';btn.style.background='#0284c7';},1500);
 }
 function loadAdmin(){
-  const s=document.getElementById('sec').value.trim();
+  const s = getSavedSecret() || document.getElementById('sec').value.trim();
+  if(!s) return;
   fetch('/api/admin/data?secret='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{
-    if(d.error){alert('❌ የይለፍ ቃል ተሳስቷል!');return;}
+    if(d.error){logoutAdmin();alert('❌ የይለፍ ቃል ተሳስቷል ወይም 4 ሰዓት አልፏል!');return;}
+    localStorage.setItem('admin_sec', s);
+    if(!localStorage.getItem('admin_sec_time')) localStorage.setItem('admin_sec_time', String(Date.now()));
+    document.getElementById('loginBox').style.display='none';
+    document.getElementById('topBar').style.display='flex';
     document.getElementById('content').style.display='block';
     document.getElementById('comm').textContent=d.houseCommission;
     document.getElementById('rnd').textContent=d.roundId||1;
@@ -315,7 +345,7 @@ function loadAdmin(){
     document.getElementById('uCnt').textContent=uArr.length;
     document.getElementById('wList').innerHTML=(d.withdrawRequests||[]).slice().reverse().map(w=>
       '<div class="row"><div><strong>'+w.name+'</strong> ('+w.phone+') <button class="cp-btn" onclick="cpPh(this,\\''+w.phone+'\\')">Copy 📋</button> - <b>'+w.amount+' ብር</b><br><small>'+w.time+'</small></div><div>'+
-      (w.status==='pending'?'<span class="badge pend" style="margin-right:4px">Not Paid ❌</span><button onclick="approveW('+w.id+')">Approve ✅</button>':'<span class="badge paid">Paid ✅</span>')+'</div></div>'
+      (w.status==='pending'?'<button class="badge pend" onclick="approveW('+w.id+')">Not Paid ❌</button>':'<span class="badge paid">Paid ✅</span>')+'</div></div>'
     ).join('')||'<p>ምንም የወጪ ጥያቄ የለም</p>';
     document.getElementById('rList').innerHTML=Object.entries(d.telebirrReceipts||{}).reverse().map(([k,v])=>
       '<div class="row"><span><b>'+k+'</b> — '+v.amount+' ብር</span><span class="badge '+(v.used?'paid':'pend')+'">'+(v.used?'Used':'Unused')+'</span></div>'
@@ -326,9 +356,11 @@ function loadAdmin(){
   });
 }
 function approveW(id){
-  const s=document.getElementById('sec').value.trim();
+  const s = getSavedSecret();
+  if(!s){logoutAdmin();return;}
   fetch('/api/admin/approve-withdraw?secret='+encodeURIComponent(s),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}).then(()=>loadAdmin());
 }
+window.onload = function(){ if(getSavedSecret()) loadAdmin(); };
 </script></body></html>`);
 });
 
