@@ -93,7 +93,7 @@ function checkCardWin(cardId, calledSet) {
   if (hit(1,1) && hit(1,3) && hit(3,1) && hit(3,3)) return "Inner Corner";
   return null;
 }
-let game = { roundId: 1, state: 0, timeLeft: 38, sequence: [], called: [], picks: [], winnersText: "", winnersList: [], prize80: 0 };
+let game = { roundId: 1, state: 0, timeLeft: 38, sequence: [], called: [], picks: [], winnersText: "", winnersList: [], prize88: 0 };
 
 function startNewRound() {
   const nums = Array.from({ length: 75 }, (_, i) => i + 1);
@@ -101,7 +101,7 @@ function startNewRound() {
     const j = Math.floor(Math.random() * (i + 1));
     [nums[i], nums[j]] = [nums[j], nums[i]];
   }
-  game = { roundId: game.roundId + 1, state: 0, timeLeft: 38, sequence: nums, called: [], picks: [], winnersText: "", winnersList: [], prize80: 0 };
+  game = { roundId: game.roundId + 1, state: 0, timeLeft: 38, sequence: nums, called: [], picks: [], winnersText: "", winnersList: [], prize88: 0 };
 }
 startNewRound();
 
@@ -133,9 +133,9 @@ setInterval(() => {
       game.state = 2;
       game.timeLeft = 8;
       const totalPool = game.picks.length * 10;
-      const totalPrize = Math.round(totalPool * 0.8);
+      const totalPrize = Math.round(totalPool * 0.88);
       houseCommission += (totalPool - totalPrize);
-      game.prize80 = totalPrize;
+      game.prize88 = totalPrize;
       const eachPrize = Math.floor(totalPrize / winners.length);
       const labels = [];
       for (const w of winners) {
@@ -163,11 +163,11 @@ app.get('/api/game-state', (req, res) => {
   const myCards = game.picks.filter(p => p.userId === userId).map(p => p.cardId);
   const takenCards = game.picks.map(p => p.cardId);
   const maxCall = game.picks.length > 0 ? 75 : 18;
-  const currentPrize80 = Math.round(game.picks.length * 10 * 0.8);
+  const currentPrize88 = Math.round(game.picks.length * 10 * 0.88);
   res.json({
     roundId: game.roundId, state: game.state, timeLeft: game.timeLeft,
     called: game.called, maxCall, takenCards, myCards, balance: user.balance,
-    prize80: game.state === 2 ? game.prize80 : currentPrize80,
+    prize88: game.state === 2 ? game.prize88 : currentPrize88,
     winnersText: game.winnersText,
     winnersList: game.winnersList || []
   });
@@ -178,7 +178,7 @@ app.post('/api/pick-card', (req, res) => {
   const { userId, name, cardId } = req.body;
   const id = Number(cardId), uId = String(userId);
   if (game.state !== 0) return res.status(400).json({ error: "ጨዋታ ተጀምሯል!" });
-  if (id < 1 || id > 808) return res.status(400).json({ error: "ከ 1 እስከ 808 ይምረጡ" });
+  if (id < 1 || id > 4369) return res.status(400).json({ error: "ከ 1 እስከ 4369 ይምረጡ" });
   if (game.picks.some(p => p.cardId === id)) return res.status(400).json({ error: "ይህ ካርቴላ ተይዟል!" });
   if (game.picks.filter(p => p.userId === uId).length >= 8) return res.status(400).json({ error: "ከ 8 ካርቴላ በላይ አይቻልም" });
   const user = getUser(uId, name);
@@ -248,7 +248,8 @@ app.post('/api/withdraw', async (req, res) => {
   if (BOT_TOKEN && ADMIN_TELEGRAM_ID) {
     try {
       const msgText = `💸 *አዲስ የወጪ (Withdraw) ጥያቄ*\n👤 ተጫዋች: ${user.name}\n📱 Telebirr ስልክ: \`${phone}\`\n💰 መጠን: *${amt} ብር*\n⏰ የወጪ ሰዓት: 12:00 ጠዋት - 4:00 ምሽት`;
-      await fetch(`https://telegram.org{BOT_TOKEN}/sendMessage`, {
+      const tgUrl = "https://telegram.org" + BOT_TOKEN + "/sendMessage";
+      await fetch(tgUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: ADMIN_TELEGRAM_ID, text: msgText, parse_mode: 'Markdown' })
@@ -291,7 +292,7 @@ input,button{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14
 <div id="loginBox" style="display:flex;gap:6px;margin-bottom:10px"><input id="sec" type="password" placeholder="Secret (808ggg)" style="flex:1"><button onclick="loginAdmin()">ግባ</button></div>
 <div id="topBar" style="display:none;justify-content:space-between;margin-bottom:10px"><button onclick="loadAdmin()" style="background:#0284c7">🔄 Refresh</button><button onclick="logoutAdmin()" style="background:#64748b">🔒 Logout</button></div>
 <div id="content" style="display:none">
-<div class="stat"><span>💰 ኮሚሽን (20%): <span id="comm">0</span> ብር</span><span>🎯 ዙር #<span id="rnd">1</span></span><span>👥 ተጫዋቾች: <span id="uCnt">0</span></span></div>
+<div class="stat"><span>💰 ኮሚሽን (12%): <span id="comm">0</span> ብር</span><span>🎯 ዙር #<span id="rnd">1</span></span><span>👥 ተጫዋቾች: <span id="uCnt">0</span></span></div>
 <h3>💸 የወጪ (Withdraw) ጥያቄዎች</h3><div id="wList"></div>
 <h3>📲 የ Telebirr ደረሰኞች (SMS Receipts)</h3><div id="rList"></div>
 <h3>👤 የተጫዋቾች ሂሳብ</h3><div id="uList"></div>
