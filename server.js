@@ -93,7 +93,7 @@ function checkCardWin(cardId, calledSet) {
   if (hit(1,1) && hit(1,3) && hit(3,1) && hit(3,3)) return "Inner Corner";
   return null;
 }
-let game = { roundId: 1, state: 0, timeLeft: 38, sequence: [], called: [], picks: [], winnersText: "", winnersList: [], prize88: 0 };
+let game = { roundId: 1, state: 0, timeLeft: 43, sequence: [], called: [], picks: [], winnersText: "", winnersList: [], prize88: 0 };
 
 function startNewRound() {
   const nums = Array.from({ length: 75 }, (_, i) => i + 1);
@@ -101,7 +101,7 @@ function startNewRound() {
     const j = Math.floor(Math.random() * (i + 1));
     [nums[i], nums[j]] = [nums[j], nums[i]];
   }
-  game = { roundId: game.roundId + 1, state: 0, timeLeft: 38, sequence: nums, called: [], picks: [], winnersText: "", winnersList: [], prize88: 0 };
+  game = { roundId: game.roundId + 1, state: 0, timeLeft: 43, sequence: nums, called: [], picks: [], winnersText: "", winnersList: [], prize88: 0 };
 }
 startNewRound();
 
@@ -119,7 +119,7 @@ setInterval(() => {
   if (game.state !== 1) return;
   const hasPlayers = game.picks.length > 0;
   const maxCall = hasPlayers ? 75 : 18;
-  if (game.called.length >= maxCall) { game.state = 2; game.timeLeft = 8; return; }
+  if (game.called.length >= maxCall) { game.state = 2; game.timeLeft = 11; return; }
   const nextNum = game.sequence[game.called.length];
   game.called.push(nextNum);
   if (hasPlayers) {
@@ -131,7 +131,7 @@ setInterval(() => {
     }
     if (winners.length > 0) {
       game.state = 2;
-      game.timeLeft = 8;
+      game.timeLeft = 11;
       const totalPool = game.picks.length * 10;
       const totalPrize = Math.round(totalPool * 0.88);
       houseCommission += (totalPool - totalPrize);
@@ -168,6 +168,7 @@ app.get('/api/game-state', (req, res) => {
     roundId: game.roundId, state: game.state, timeLeft: game.timeLeft,
     called: game.called, maxCall, takenCards, myCards, balance: user.balance,
     prize88: game.state === 2 ? game.prize88 : currentPrize88,
+    prize80: game.state === 2 ? game.prize88 : currentPrize88,
     winnersText: game.winnersText,
     winnersList: game.winnersList || []
   });
@@ -199,8 +200,13 @@ app.post('/api/sms-webhook', (req, res) => {
   const sender = String(b.from || b.sender || b.address || b.phone || "127");
   console.log("Incoming SMS:", sender, text);
 
+  const isIncomingMoney = /received|credited|ተቀብለዋል|ገቢ/i.test(text) && !/transferred|sent|debited|ልከዋል/i.test(text);
+  if (!isIncomingMoney) {
+    return res.json({ ok: true, ignored: "Not an incoming deposit SMS" });
+  }
+
   if (text.includes("127") || sender.includes("127") || /ETB|Birr|telebirr/i.test(text)) {
-    const amtMatch = text.match(/(?:ETB|Birr|ብር)\s*([0-9]+(?:\.[0-9]+)?)/i) || text.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:ETB|Birr|ብር)/i);
+    const amtMatch = text.match(/(?:received|credited|ETB|Birr|ብር)\s*([0-9]+(?:\.[0-9]+)?)/i) || text.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:ETB|Birr|ብር)/i);
     const txMatch = text.match(/(?:transaction number is|Ref|ID|ቁጥር)\s*[:\-]?\s*([A-Z0-9]{7,15})/i) || text.match(/\b([A-Z0-9]{10})\b/);
     if (amtMatch && txMatch) {
       const amount = Math.floor(parseFloat(amtMatch[1]));
@@ -233,6 +239,23 @@ app.post('/api/verify-telebirr', (req, res) => {
   res.json({ balance: user.balance });
 });
 
+async function sendTelegramAlert(msgText) {
+  const token = String(process.env.BOT_TOKEN || BOT_TOKEN || "").trim();
+  const chatId = String(process.env.ADMIN_TELEGRAM_ID || ADMIN_TELEGRAM_ID || "").trim();
+  if (!token || !chatId) return { ok: false, error: "BOT_TOKEN ወይም ADMIN_TELEGRAM_ID በ Render Environment ላይ አልገባም" };
+  try {
+    const tgUrl = "https://" + "api.telegram.org/bot" + token + "/sendMessage";
+    const r = await fetch(tgUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: msgText })
+    });
+    return await r.json();
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 app.post('/api/withdraw', async (req, res) => {
   if (!verifyTelegramAuth(req.headers['x-telegram-init-data'])) return res.status(401).json({ error: "Unauthorized" });
   const { userId, name, phone, amount } = req.body;
@@ -245,18 +268,16 @@ app.post('/api/withdraw', async (req, res) => {
   withdrawRequests.push(reqObj);
   saveDB();
 
-  if (BOT_TOKEN && ADMIN_TELEGRAM_ID) {
-    try {
-      const msgText = `💸 *አዲስ የወጪ (Withdraw) ጥያቄ*\n👤 ተጫዋች: ${user.name}\n📱 Telebirr ስልክ: \`${phone}\`\n💰 መጠን: *${amt} ብር*\n⏰ የወጪ ሰዓት: 12:00 ጠዋት - 4:00 ምሽት`;
-      const tgUrl = "https://telegram.org" + BOT_TOKEN + "/sendMessage";
-      await fetch(tgUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: ADMIN_TELEGRAM_ID, text: msgText, parse_mode: 'Markdown' })
-      });
-    } catch (e) { console.error("TG Notify err:", e); }
-  }
+  const msgText = `💸 አዲስ የወጪ (Withdraw) ጥያቄ\n👤 ተጫዋች: ${user.name}\n📱 Telebirr ስልክ: ${phone}\n💰 መጠን: ${amt} ብር\n⏰ የወጪ ሰዓት: 12:00 ጠዋት - 4:00 ምሽት`;
+  sendTelegramAlert(msgText).then(r => console.log("TG Alert Result:", r));
+
   res.json({ balance: user.balance });
+});
+
+app.get('/api/admin/test-tg', async (req, res) => {
+  if (req.query.secret !== SMS_SECRET) return res.status(401).json({ error: "Invalid secret" });
+  const result = await sendTelegramAlert("🔔 የሀበሻ ቢንጎ Telegram Alert በትክክል እየሰራ ነው!");
+  res.json(result);
 });
 
 app.get('/api/admin/data', (req, res) => {
@@ -278,7 +299,6 @@ app.post('/api/admin/add-balance', (req, res) => {
   saveDB();
   res.json({ ok: true, balance: u.balance });
 });
-
 app.get('/admin', (req, res) => {
   res.send(`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Habesha Bingo Admin</title>
 <style>body{font-family:sans-serif;background:#f1f5f9;margin:0;padding:12px;color:#1e293b}
@@ -290,7 +310,7 @@ input,button{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14
 .badge{padding:5px 10px;border-radius:6px;font-size:12px;color:#fff;font-weight:bold;border:none}.pend{background:#dc2626;cursor:pointer}.paid{background:#16a34a}</style></head>
 <body><div class="box"><h2>🎱 ሀበሻ ቢንጎ Admin Dashboard</h2>
 <div id="loginBox" style="display:flex;gap:6px;margin-bottom:10px"><input id="sec" type="password" placeholder="Secret (808ggg)" style="flex:1"><button onclick="loginAdmin()">ግባ</button></div>
-<div id="topBar" style="display:none;justify-content:space-between;margin-bottom:10px"><button onclick="loadAdmin()" style="background:#0284c7">🔄 Refresh</button><button onclick="logoutAdmin()" style="background:#64748b">🔒 Logout</button></div>
+<div id="topBar" style="display:none;justify-content:space-between;gap:6px;margin-bottom:10px"><button onclick="loadAdmin()" style="background:#0284c7">🔄 Refresh</button><button onclick="testTgAlert()" style="background:#7e22ce">🔔 Test Alert</button><button onclick="logoutAdmin()" style="background:#64748b">🔒 Logout</button></div>
 <div id="content" style="display:none">
 <div class="stat"><span>💰 ኮሚሽን (12%): <span id="comm">0</span> ብር</span><span>🎯 ዙር #<span id="rnd">1</span></span><span>👥 ተጫዋቾች: <span id="uCnt">0</span></span></div>
 <h3>💸 የወጪ (Withdraw) ጥያቄዎች</h3><div id="wList"></div>
@@ -321,6 +341,14 @@ function logoutAdmin(){
   document.getElementById('topBar').style.display='none';
   document.getElementById('loginBox').style.display='flex';
   document.getElementById('sec').value='';
+}
+function testTgAlert(){
+  const s = getSavedSecret();
+  if(!s) return;
+  fetch('/api/admin/test-tg?secret='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{
+    if(d.ok) alert('✅ Telegram Alert ተልኳል! ቦትህን እይ።');
+    else alert('❌ አልተላከም! ምክንያት: ' + (d.description || d.error || JSON.stringify(d)));
+  });
 }
 function cpPh(btn,ph){
   const ta=document.createElement('textarea');ta.value=ph;document.body.appendChild(ta);ta.select();
